@@ -1,15 +1,14 @@
-# params.yaml
-# This file is the single source of truth for all parameters used in the project. 
-# It is used by DVC and MLflow to track and manage parameters across different experiments.
+# This file is the single source of truth for all pipeline configuration.
 # DVC reads stage parameters from here to detect when a stage needs re-running.
 # MLflow reads hyperparameters from here and logs them to the experiment tracker.
 
 data:
   raw_path: data/raw/house_data.csv
-  processed_path: data/processed/features.csv
+  cleaned_path: data/processed/cleaned.csv
+  features_path: data/processed/features.csv
   test_size: 0.2
   random_state: 42
-  
+
 features:
   # The column we are trying to predict
   target: price
@@ -29,7 +28,8 @@ train:
     min_samples_split: 2
 
 model:
-  # Where to save trained model artifact
+  # Where to save the trained model artifact
+  preprocessor_path: models/preprocessor.pkl
   artifact_path: models/model.pkl
   # MLflow experiment name
   experiment_name: house-price-prediction

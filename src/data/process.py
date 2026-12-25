@@ -5,7 +5,7 @@ Responsibility: Load raw data, clean it, and persist the result.
 This script is intentionally unaware of model training or feature engineering.
 It communicates with the rest of the pipeline only through files on disk.
 
-Usage (standalone):
+Usage:
     python src/data/process.py
 """
 
@@ -17,8 +17,8 @@ import numpy as np
 import pandas as pd
 import yaml
 
-# ------- Logging setup ---------
-# We configure logging at the module level so every function in this fil
+# ------- Logging setup -------
+# We configure logging at the module level so every function in this file
 # automatically uses the same logger. The format includes timestamps so logs
 # are useful in CI/CD environments where you need to correlate events.
 logging.basicConfig(
@@ -28,47 +28,46 @@ logging.basicConfig(
 )
 logger = logging.getLogger("data.process")
 
-
-# ------- Config loader --------
+# ------- Congif loader --------
 def load_params(params_path: str = "params.yaml") -> dict:
     """
     Load pipeline parameters from the YAML config file.
 
     Why read from a file instead of hardcoding?
     Because DVC tracks params.yaml and can detect when a parameter changes,
-    automatically marking the downstream pipeline stage as 'changes' and
+    automatically marking the downstream pipeline stage as 'changed' and
     requiring a re-run. If you hardcode values in the script, DVC has no
-    way of knowing a parameter changes.
+    way of knowing a parameter changed.
     """
     with open(params_path, "r") as f:
         params = yaml.safe_load(f)
     logger.info(f"Loaded parameters from {params_path}")
     return params
 
-
-# -------- Core processing function ---------
+# ------- Core processing functions --------
 def load_data(raw_path: str) -> pd.DataFrame:
     """Load raw CSV data and perform basic validation."""
     path = Path(raw_path)
     if not path.exists():
         logger.error(f"Raw data file not found: {raw_path}")
-        sys.exit(1)
+        sys.exit(1)  # Exit with non-zero code — signals failure to DVC/CI
 
     df = pd.read_csv(path)
-    logger.info(f"Loaded raw data: {df.shape[0]} rows x {df.shape[1]} columns")
+    logger.info(f"Loaded raw data: {df.shape[0]} rows × {df.shape[1]} columns")
     logger.info(f"Columns: {df.columns.tolist()}")
     return df
+
 
 def handle_missing_values(df: pd.DataFrame) -> pd.DataFrame:
     """
     Impute missing values column by column.
 
     Strategy:
-        - Numerical columns -> fill with median (robust to outlies, unlike mean)
-        - Categorical columns -> fill with mode (most frequent category)
+    - Numerical columns → fill with median (robust to outliers, unlike mean)
+    - Categorical columns → fill with mode (most frequent category)
 
     Why not drop rows with missing values?
-    With a small dataset (85 rows), dropping even 5 rows is 6% loss.
+    With a small dataset (85 rows), dropping even 5 rows is a 6% loss.
     Imputation preserves all training examples.
     """
     df_clean = df.copy()
@@ -96,9 +95,10 @@ def handle_missing_values(df: pd.DataFrame) -> pd.DataFrame:
 
     return df_clean
 
+
 def remove_outliers(df: pd.DataFrame, target_col: str = "price") -> pd.DataFrame:
     """
-    Remove extreme outliers from the target variable using the IQR medthod.
+    Remove extreme outliers from the target variable using the IQR method.
 
     The IQR (Interquartile Range) method:
         Q1 = 25th percentile
@@ -107,7 +107,7 @@ def remove_outliers(df: pd.DataFrame, target_col: str = "price") -> pd.DataFrame
         Lower fence = Q1 - 1.5 * IQR
         Upper fence = Q3 + 1.5 * IQR
 
-    Any value outside the [lower fence, upper fence] is considered an outlier.
+    Any value outside [lower_fence, upper_fence] is considered an outlier.
     We only apply this to the target variable (price), not to features,
     because outlier removal on features can destroy legitimate rare cases
     (e.g., a genuinely large house is not a data error).
@@ -118,65 +118,68 @@ def remove_outliers(df: pd.DataFrame, target_col: str = "price") -> pd.DataFrame
     Q1 = df_clean[target_col].quantile(0.25)
     Q3 = df_clean[target_col].quantile(0.75)
     IQR = Q3 - Q1
-    lower_fence = Q1 - 1.5 * IQR
-    upper_fence = Q3 + 1.5 * IQR
+    lower = Q1 - 1.5 * IQR
+    upper = Q3 + 1.5 * IQR
 
     logger.info(
         f"Outlier fences for '{target_col}': "
-        f"lower = {lower_fence:,.0f}, upper = {upper_fence:,.0f} "
-        f"(Q1 = {Q1:,.0f}, Q3 = {Q3:,.0f}, IQR = {IQR:,.0f})"
+        f"lower={lower:,.0f}, upper={upper:,.0f} "
+        f"(Q1={Q1:,.0f}, Q3={Q3:,.0f}, IQR={IQR:,.0f})"
     )
 
-    mask = df_clean[target_col].between(lower_fence, upper_fence)
+    mask = df_clean[target_col].between(lower, upper)
     df_clean = df_clean[mask]
     n_removed = n_before - len(df_clean)
 
     if n_removed > 0:
-        logger.info(f"Removed {n_removed} outliers from '{target_col}'. Remaining: {len(df_clean)}")
+        logger.info(f"Removed {n_removed} outlier rows. Remaining: {len(df_clean)}")
     else:
-        logger.info(f"No outliers detected in '{target_col}'.")
+        logger.info("No outliers removed.")
 
     return df_clean
+
 
 def validate_output(df: pd.DataFrame) -> None:
     """
     Basic validation of the cleaned dataframe before saving.
 
     In a production system this would use a proper data validation
-    library (Pandera). For now, we assert the minimum conditions
-    that must be true for downstream stages to work.
+    library (Great Expectations, Pandera). For now, we assert the
+    minimum conditions that must be true for downstream stages to work.
     """
-    assert len(df) > 0, "Cleaned dataframe is empty. Check outlier removal."
+    assert len(df) > 0, "Cleaned dataframe is empty — check outlier removal."
     assert "price" in df.columns, "Target column 'price' missing after cleaning."
     assert df.isnull().sum().sum() == 0, "Cleaned dataframe still has missing values."
     logger.info(f"Validation passed. Final shape: {df.shape}")
 
 
-# -------- Pipeline entry point ---------
+# --------- Pipeline entry point ---------
 def main():
     """
     Orchestrate the data processing pipeline.
 
     This function is the entry point called by DVC (via dvc.yaml) and
-    can be also be run directly for development. It reads all paths from
+    can also be run directly for development. It reads all paths from
     params.yaml so nothing is hardcoded here.
     """
     params = load_params()
     raw_path = params["data"]["raw_path"]
-    processed_path = params["data"]["processed_path"]
+    cleaned_path = params["data"]["cleaned_path"]
 
     # Ensure the output directory exists
-    Path(processed_path).parent.mkdir(parents=True, exist_ok=True)
+    Path(cleaned_path).parent.mkdir(parents=True, exist_ok=True)
 
     # Execute pipeline steps
     df = load_data(raw_path)
     df = handle_missing_values(df)
     df = remove_outliers(df, target_col=params["features"]["target"])
+    validate_output(df)
 
     # Persist the cleaned data
-    df.to_csv(processed_path, index=False)
-    logger.info(f"Saved cleaned data to {processed_path}")
-    logger.info(f"Data processing complete.")
+    df.to_csv(cleaned_path, index=False)
+    logger.info(f"Saved cleaned data → {cleaned_path}")
+    logger.info("Data processing complete.")
+
 
 if __name__ == "__main__":
     main()

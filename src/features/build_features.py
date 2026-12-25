@@ -2,21 +2,23 @@
 Feature engineering module.
 
 Responsibility: Transform cleaned data into model-ready features.
-Reads from data/processed/cleaned, writes transformed features and
-the fitted preprocessor artifact.
+Reads from data/processed/cleaned, writes transformed features and the
+fitted preprocessor artifact.
 
 The preprocessor is saved to disk because it must be applied identically
 at inference time (serving). Re-fitting at serving time is a data leakage
-buy: this design prevents it by construction.
+bug — this design prevents it by construction.
 
+Usage:
+    python src/features/build_features.py
 """
 
 import logging
 from pathlib import Path
 
 import joblib
-import pandas as pd
 import numpy as np
+import pandas as pd
 import yaml
 from sklearn.compose import ColumnTransformer
 from sklearn.pipeline import Pipeline
@@ -31,22 +33,24 @@ logging.basicConfig(
 )
 logger = logging.getLogger("features.build")
 
+
 def load_params(params_path: str = "params.yaml") -> dict:
     with open(params_path, "r") as f:
         return yaml.safe_load(f)
 
-# ------- Feature Creation -------
+
+# ------- Feature creation --------
 def create_features(df: pd.DataFrame) -> pd.DataFrame:
     """
-    Derive new features from raw_columns.
+    Derive new features from raw columns.
 
-    house_age: derived from year_built. This is safe because year_buil
+    house_age: derived from year_built. This is safe because year_built
     is a feature (known at prediction time), not derived from the target.
-    We deliberately do NOT create price_per_sqft (data leakage: uses target)
+    We deliberately do NOT create price_per_sqft (data leakage — uses target)
     or bed_bath_ratio (adds noise for such a small dataset).
 
-    The current year is computed at runtime. In a production pipeline
-    you might want to freeze this to the training year for reproducibility,
+    The current year is computed at runtime. In a production pipeline you
+    might want to freeze this to the training year for reproducibility,
     but for this learning project runtime computation is fine.
     """
     df_out = df.copy()
@@ -55,11 +59,11 @@ def create_features(df: pd.DataFrame) -> pd.DataFrame:
     logger.info(
         f"Created 'house_age' feature "
         f"(current_year={current_year}, "
-        f"range: {df_out['house_age'].min()} - {df_out['house_age'].max()} years)"
+        f"range: {df_out['house_age'].min()}–{df_out['house_age'].max()} years)"
     )
     return df_out
 
-# ------ Preprocessor -------
+# -------- Preprocessor --------
 def build_preprocessor(numerical_features: list, categorical_features: list):
     """
     Build a scikit-learn ColumnTransformer preprocessing pipeline.
@@ -107,12 +111,12 @@ def build_preprocessor(numerical_features: list, categorical_features: list):
     return preprocessor
 
 
-# -------- Pipeline entry point --------
+# ------- Pipeline entry point -------
 def main():
     params = load_params()
 
     # Paths
-    processed_path = params["data"]["processed_path"]
+    cleaned_path = params["data"]["cleaned_path"]
     target_col = params["features"]["target"]
     numerical_features = params["features"]["numerical"]
     categorical_features = params["features"]["categorical"]
@@ -120,28 +124,28 @@ def main():
     # Artifact output paths
     # We store the preprocessor alongside the model, versioned by DVC
     preprocessor_path = "models/preprocessor.pkl"
-    features_path = "data/processed/features.csv"
+    features_path = params["data"]["features_path"]
 
     # Ensure output directories exist
     Path(preprocessor_path).parent.mkdir(parents=True, exist_ok=True)
     Path(features_path).parent.mkdir(parents=True, exist_ok=True)
 
-    # ------- Load cleaned data --------
-    logger.info(f"Loading cleaned data from {processed_path}")
-    df = pd.read_csv(processed_path)
+    # -------- Load cleaned data --------
+    logger.info(f"Loading cleaned data from {cleaned_path}")
+    df = pd.read_csv(cleaned_path)
     logger.info(f"Shape: {df.shape}")
 
-    # ------- Feature creation -------
+    # -------- Feature creation ---------
     df = create_features(df)
 
-    # ------- Separate features and target -------
+    # -------- Separate features and target ---------
     # We separate X and y here. The target column (price) must NOT be
     # passed into the preprocessor — it has no transformation applied to it.
     X = df.drop(columns=[target_col])
     y = df[target_col]
     logger.info(f"Features shape: {X.shape} | Target shape: {y.shape}")
 
-    # ------- Fit and transform -------
+    # --------- Fit and transform ---------
     # fit_transform on training data: learns the statistics (mean, std,
     # category lists) AND applies the transformation.
     # At inference time we call only .transform() — never .fit_transform().
@@ -155,7 +159,7 @@ def main():
     except Exception:
         logger.info(f"Output array shape: {X_transformed.shape}")
 
-    # ------- Save preprocessor artifact --------
+    # ------- Save preprocessor artifact ---------
     # This .pkl file is what the inference API loads to transform new inputs.
     # DVC will version this file alongside the model.
     joblib.dump(preprocessor, preprocessor_path)
