@@ -41,7 +41,7 @@ dist/
 
 # ── DVC: data and model binaries are managed by DVC, NOT Git ─────────────
 # Git only stores the small .dvc pointer files, not the actual data
-data/raw/*
+# data/raw/*
 data/processed/*
 models/*
 
