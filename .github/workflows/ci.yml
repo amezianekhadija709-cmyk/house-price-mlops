@@ -7,7 +7,6 @@ on:
 
 jobs:
 
-
   test:
     name: Lint and Test
     runs-on: ubuntu-latest
@@ -39,8 +38,6 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@v7
-        with:
-          fetch-depth: 0
 
       - name: Set up Python
         uses: actions/setup-python@v7
@@ -51,26 +48,15 @@ jobs:
       - name: Install dependencies
         run: pip install -r requirements.txt
 
-      - name: Configure a DVC remote for this run
+      - name: Start a local MLflow server for this run
         run: |
-          mkdir -p /tmp/dvc-remote
-          dvc remote add -d ci_remote /tmp/dvc-remote
+          mlflow server \
+            --host 127.0.0.1 \
+            --port 5000 \
+            --backend-store-uri sqlite:///mlflow.db \
+            --default-artifact-root ./mlruns_artifacts \
+            > mlflow_server.log 2>&1 &
 
-      # - name: Pull data
-      #   run: dvc pull
-
-      # - name: Start a local MLflow server for this run
-      #   run: |
-      #     mlflow server \
-      #       --host 0.0.0.0 \
-      #       --port 5000 \
-      #       --backend-store-uri sqlite:///mlflow.db \
-      #       --default-artifact-root ./mlruns_artifacts \
-      #       > mlflow_server.log 2>&1 &
-
-
-      # - name: Run the pipeline
-      #   run: dvc repro
       - name: Wait for MLflow
         run: |
           for i in {1..60}; do
@@ -82,8 +68,6 @@ jobs:
 
       - name: Run the pipeline
         run: dvc repro
-      - name: Push updated outputs
-        run: dvc push
 
       - name: Show metrics
         run: dvc metrics show
