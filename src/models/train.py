@@ -11,9 +11,11 @@ The ML Engineering part is: MLflow logging, model registry, artifact saving.
 Usage:
     python src/models/train.py
 """
-import logging
-from pathlib import Path
 import json
+import logging
+import os
+from pathlib import Path
+
 import joblib
 import mlflow
 import mlflow.sklearn
@@ -38,16 +40,15 @@ def load_params(params_path: str = "params.yaml") -> dict:
     with open(params_path, "r") as f:
         return yaml.safe_load(f)
 
+
 # -------- Model factory --------
 def get_model(params: dict):
     """
     Instantiate a model from the params.yaml configuration.
 
-    The factory pattern here means adding a new algorithm only requires:
+    Adding a new algorithm only requires:
     1. Adding it to params.yaml
     2. Adding one elif branch here
-    No other code changes needed. This is the Open/Closed principle applied
-    to ML pipelines.
     """
     model_name = params["train"]["model"]
     random_state = params["train"]["random_state"]
@@ -76,16 +77,15 @@ def get_model(params: dict):
             f"Supported: 'linear_regression', 'random_forest'"
         )
 
+
 # -------- Evaluation ---------
 def evaluate_model(model, X_test: pd.DataFrame, y_test: pd.Series) -> dict:
     """
     Compute regression metrics on the test set.
 
-    MAE  — Mean Absolute Error: average dollar error. Easy to explain.
-    RMSE — Root Mean Squared Error: penalizes large errors more than MAE.
-    R²   — Coefficient of determination: proportion of variance explained
-           by the model. 1.0 = perfect, 0.0 = no better than predicting
-           the mean, negative = worse than predicting the mean.
+    MAE  : average dollar error.
+    RMSE : penalizes large errors more than MAE.
+    R²   : proportion of variance explained by the model.
     """
     y_pred = model.predict(X_test)
     mae = mean_absolute_error(y_test, y_pred)
@@ -99,19 +99,9 @@ def evaluate_model(model, X_test: pd.DataFrame, y_test: pd.Series) -> dict:
     )
     return metrics
 
+
 def save_metrics(metrics: dict, output_path: str = "metrics.json") -> None:
-    """
-    Save evaluation metrics to a JSON file for DVC metrics tracking.
-
-    Why a separate JSON file?
-    DVC can read this file and show metric diffs between commits:
-        dvc metrics diff HEAD~1
-        > mae: 45230 → 42100 (-3130)
-        > r2:  0.82  → 0.85  (+0.03)
-
-    This gives you a Git-native way to compare model performance
-    across experiments without opening the MLflow UI.
-    """
+    """Save evaluation metrics to a JSON file for DVC metrics tracking."""
     with open(output_path, "w") as f:
         json.dump(
             {k: round(float(v), 4) for k, v in metrics.items()},
@@ -120,8 +110,28 @@ def save_metrics(metrics: dict, output_path: str = "metrics.json") -> None:
         )
     logger.info(f"Saved metrics → {output_path}")
 
-# --------- MLflow logging ---------
 
+# --------- MLflow logging ---------
+def log_to_mlflow(model, params: dict, metrics: dict) -> None:
+    """Log parameters, metrics and the model, then register the model."""
+    mlflow.set_tracking_uri(
+        os.getenv("MLFLOW_TRACKING_URI", "http://127.0.0.1:5000")
+    )
+    mlflow.set_experiment("house")  # created automatically if missing
+
+    model_type = params["train"]["model"]
+
+    with mlflow.start_run(run_name=f"{model_type}_run"):
+        mlflow.log_param("model_type", model_type)
+        mlflow.log_params(model.get_params())
+        mlflow.log_metrics(metrics)
+        mlflow.sklearn.log_model(
+            model,
+            name="model",
+            registered_model_name="house-price-predictor",
+            skops_trusted_types=["sklearn.tree._tree.Tree"],
+        )
+    logger.info("Logged run to MLflow.")
 
 
 # --------- Pipeline entry point ---------
@@ -145,17 +155,12 @@ def main():
     y = df[target_col]
 
     # --------- Train/test split ---------
-    # random_state makes the split reproducible. The same random_state
-    # always produces the same split, which is essential for fair model
-    # comparison across experiments.
     X_train, X_test, y_train, y_test = train_test_split(
         X, y,
         test_size=params["data"]["test_size"],
         random_state=params["train"]["random_state"],
     )
-    logger.info(
-        f"Split: {len(X_train)} train rows | {len(X_test)} test rows"
-    )
+    logger.info(f"Split: {len(X_train)} train rows | {len(X_test)} test rows")
 
     # --------- Train ---------
     model = get_model(params)
@@ -167,12 +172,12 @@ def main():
     metrics = evaluate_model(model, X_test, y_test)
 
     # --------- Log to MLflow ---------
+    log_to_mlflow(model, params, metrics)
 
     # --------- Save model artifact locally ----------
-    # We save a local copy in addition to the MLflow artifact store.
-    # DVC will version this file. The inference API loads from this path.
     joblib.dump(model, model_artifact_path)
     logger.info(f"Saved model artifact → {model_artifact_path}")
+
     # Save metrics for DVC tracking
     save_metrics(metrics)
     logger.info("Training pipeline complete.")
