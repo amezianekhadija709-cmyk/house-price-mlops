@@ -111,9 +111,9 @@ jobs:
 
       - name: Write job summary
         run: |
-          echo "## House Price Pipeline Results" >> $GITHUB_STEP_SUMMARY
+          echo "## House Price Pipeline Results" >> $GITHUB_STEP_SUMMmlflow --versionARY
           echo "" >> $GITHUB_STEP_SUMMARY
-          echo "| Metric | Value |" >> $GITHUB_STEP_SUMMARY
+          echo "| Metric | Value |" >> $GITHUB_STEP_SUMMAR
           echo "|--------|-------|" >> $GITHUB_STEP_SUMMARY
           echo "| MAE    | \`$(python -c "import json; d=json.load(open('metrics.json')); print(f\"{d['mae']:,.0f}\")")\` |" >> $GITHUB_STEP_SUMMARY
           echo "| RMSE   | \`$(python -c "import json; d=json.load(open('metrics.json')); print(f\"{d['rmse']:,.0f}\")")\` |" >> $GITHUB_STEP_SUMMARY
