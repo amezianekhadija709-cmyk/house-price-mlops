@@ -56,22 +56,32 @@ jobs:
           mkdir -p /tmp/dvc-remote
           dvc remote add -d ci_remote /tmp/dvc-remote
 
-      - name: Pull data
-        run: dvc pull
+      # - name: Pull data
+      #   run: dvc pull
 
-      - name: Start a local MLflow server for this run
+      # - name: Start a local MLflow server for this run
+      #   run: |
+      #     mlflow server \
+      #       --host 0.0.0.0 \
+      #       --port 5000 \
+      #       --backend-store-uri sqlite:///mlflow.db \
+      #       --default-artifact-root ./mlruns_artifacts \
+      #       > mlflow_server.log 2>&1 &
+
+
+      # - name: Run the pipeline
+      #   run: dvc repro
+      - name: Wait for MLflow
         run: |
-          mlflow server \
-            --host 0.0.0.0 \
-            --port 5000 \
-            --backend-store-uri sqlite:///mlflow.db \
-            --default-artifact-root ./mlruns_artifacts \
-            > mlflow_server.log 2>&1 &
-
+          for i in {1..60}; do
+            curl -sf http://localhost:5000/health && exit 0
+            sleep 2
+          done
+          cat mlflow_server.log
+          exit 1
 
       - name: Run the pipeline
         run: dvc repro
-
       - name: Push updated outputs
         run: dvc push
 
